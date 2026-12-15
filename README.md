@@ -315,21 +315,38 @@ The compose file is for local development only; its default passwords are throwa
 make check          # ruff check + ruff format --check + mypy --strict + pytest (coverage gate 90%)
 ```
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the same on Python 3.12.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the same on Python 3.12, plus a separate `postgres` job (see Tests).
 
 ## Tests
 
 The suite runs on SQLite with the application-layer tenant guard. It includes Hypothesis property tests for allocation (parts always sum exactly, no negative parts for non-negative totals, each part within one minor unit of its exact share, currency mismatch raises) and for invoice pricing (totals always add up). Other tests cover tenant isolation over HTTP, threaded gapless numbering, concurrent idempotent payments and webhooks, the forced race-loser path, tamper detection in reconciliation, migration-vs-model drift (Alembic `compare_metadata`), and the CLI.
 
-Latest local run (`pytest`, Python 3.15 on macOS):
+Latest local run (`pytest`, Python 3.15 on macOS, no Postgres available):
 
 ```
-136 passed in 2.85s
+136 passed, 6 skipped in 2.25s
 ```
 
-Coverage: **98.77%** total (line + branch, `src/invoiceflow`), against a 90% gate in `pyproject.toml`.
+Coverage: **98.77%** total (line + branch, `src/invoiceflow`), against a 90% gate in `pyproject.toml`. The 6 skipped tests are the Postgres tests below; they do not count toward coverage.
 
 ruff and `mypy --strict` report no issues.
+
+### Postgres tests
+
+[`tests/test_postgres.py`](tests/test_postgres.py) is marked `postgres` and skipped unless `PG_TEST_URL` is set to a URL for a role with `CREATEDB` and `CREATEROLE` (a superuser works). It creates a scratch database, creates `invoiceflow_app` with the SQL from [`docker/init-app-role.sh`](docker/init-app-role.sh) (or resets that role's password if it already exists, since roles are server-wide), runs `alembic upgrade head` as the owner, and then connects as `invoiceflow_app` for every test. The scratch database is dropped at the end. It checks that:
+
+- the app role is neither superuser nor `BYPASSRLS`
+- a session bound to tenant A that runs raw `SELECT ... FROM <table>` with no `WHERE` clause sees only A's rows, B sees only B's, and an unbound session sees none
+- `UPDATE` and `DELETE` on `ledger_entries` are rejected by the append-only trigger and the row is unchanged
+- issuing 8 invoices from 8 threads at once yields exactly `INV-YYYY-0001..0008`
+- 8 concurrent payments with the same `Idempotency-Key` produce one ledger entry, one non-replayed response and seven replays
+
+```bash
+PG_TEST_URL=postgresql+psycopg2://postgres:secret@localhost:5432/postgres \
+  pytest -m postgres --no-cov     # needs the [postgres] extra; use a throwaway server
+```
+
+The `postgres` CI job runs this against a `postgres:16` service container. These tests were written without a Postgres server available and have **not** been run yet; the first CI run of the `postgres` job will be the first real execution.
 
 ## Project layout
 
@@ -355,7 +372,7 @@ tests/            pytest + hypothesis
 
 This is a prototype. Known gaps, stated plainly:
 
-- **Postgres-specific paths are not exercised by the test suite**: RLS policies, `set_config`, row locks and the append-only triggers are written for Postgres but the tests run on SQLite. The Docker setup was not run as part of this build.
+- **Postgres-specific paths are covered only by the `postgres` CI job**, which has not run yet (see Tests). The default suite runs on SQLite. The Docker setup itself was not run as part of this build.
 - Webhooks authenticate with the tenant API key. A real integration would verify the provider's signature (for example Stripe's `Stripe-Signature` HMAC) instead.
 - Idempotency keys and stored responses are kept indefinitely; production would expire them (for example after 24 hours).
 - Credit notes are amount-based against the invoice balance; they do not carry their own line items or tax breakdown.

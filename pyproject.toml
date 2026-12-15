@@ -40,6 +40,7 @@ packages = ["src/invoiceflow"]
 pythonpath = ["src"]
 testpaths = ["tests"]
 addopts = "-q --cov=invoiceflow --cov-report=term-missing"
+markers = ["postgres: needs a real PostgreSQL server; skipped unless PG_TEST_URL is set"]
 filterwarnings = [
     "error::sqlalchemy.exc.SAWarning",
     "error::ResourceWarning",

@@ -23,3 +23,33 @@ jobs:
         run: mypy
       - name: Pytest (coverage gate 90%)
         run: pytest
+
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: invoiceflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d invoiceflow"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      PG_TEST_URL: postgresql+psycopg2://postgres:ci-only@localhost:5432/invoiceflow
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: pip install -e ".[dev,postgres]"
+      # Coverage is gated by the full SQLite run in the check job, not this subset.
+      - name: Pytest (Postgres)
+        run: pytest -m postgres --no-cov -rs
